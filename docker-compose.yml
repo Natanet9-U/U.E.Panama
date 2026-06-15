@@ -1,0 +1,51 @@
+services:
+  backend:
+    build:
+      context: ./U.E.Panama
+      dockerfile: ../docker-env/Dockerfile.backend
+    working_dir: /app
+    volumes:
+      - ./U.E.Panama/backend:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./docker-env/.env
+    command:
+      - sh
+      - -c
+      - python manage.py runserver 0.0.0.0:8000
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./U.E.Panama
+      dockerfile: ../docker-env/Dockerfile.frontend
+    working_dir: /app
+    volumes:
+      - ./U.E.Panama/frontend:/app
+      - /app/node_modules
+    ports:
+      - "3000:3000"
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+      - WATCHPACK_POLLING=true
+    command:
+      - sh
+      - -c
+      - npm install && npm start
+
+  swagger-ui:
+    image: swaggerapi/swagger-ui:latest
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    environment:
+      # Use localhost so the browser can reach the backend mapped on host:8000
+      SWAGGER_JSON_URL: http://localhost:8000/api/schema/
+    depends_on:
+      - backend

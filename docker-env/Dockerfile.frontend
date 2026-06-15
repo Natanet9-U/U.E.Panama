@@ -1,0 +1,11 @@
+# Dockerfile.frontend
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copia package.json y package-lock.json para cache
+COPY frontend/package*.json ./
+RUN npm install
+
+# Código montado vía volumen, no se copia
+EXPOSE 3000
