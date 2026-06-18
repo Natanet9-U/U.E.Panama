@@ -63,6 +63,7 @@ urlpatterns = [
     path('attendance/', views.attendance_view, name='attendance'),
     path('attendance/<int:asistencia_id>/', views.attendance_detail_view, name='attendance_detail'),
     path('attendance/admin/', views.attendance_admin_view, name='attendance_admin'),
+    path('attendance/dashboard/', views.attendance_dashboard_view, name='attendance_dashboard'),
     path('attendance/calendar/', views.attendance_calendar_view, name='attendance_calendar'),
     path('licencias/', views.licencias_view, name='licencias'),
     path('licencias/<int:licencia_id>/', views.licencia_detail_view, name='licencia_detail'),

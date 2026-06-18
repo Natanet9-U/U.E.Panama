@@ -3,6 +3,7 @@ from rest_framework.response import Response
 
 from django.conf import settings
 from django.db import connection
+from django.http import HttpResponse
 from django.db.migrations.executor import MigrationExecutor
 
 from .models import Actividades, ActividadNotas, Areas, Asistencias, Cursos, DimensionesEvaluacion, DocenteAsignacion, Docentes, Estudiantes, EstudianteTutor, Grados, Horarios, Inscripciones, Licencias, Niveles, Paralelos, Periodos, Tutores, Usuarios, Roles, TokenBlacklist
@@ -128,10 +129,12 @@ def login_view(request):
     ip = request.META.get('REMOTE_ADDR', 'unknown')
     rate_key = f"login:{ip}"
 
-    if not rate_limiter.is_allowed(rate_key, max_attempts=5, window_seconds=300):
+    if not rate_limiter.is_allowed(rate_key, max_attempts=10, window_seconds=60):
+        remaining = rate_limiter.get_remaining(rate_key, max_attempts=10, window_seconds=60)
         return Response({
-            "error": "Demasiados intentos. Intenta de nuevo en 5 minutos.",
-            "retry_after": 300,
+            "error": "Demasiados intentos. Intenta de nuevo en 1 minuto.",
+            "retry_after": 60,
+            "remaining_attempts": remaining,
         }, status=429)
 
     data, error = AuthService().login(email, password)
@@ -407,6 +410,9 @@ def students_export_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
+    if not ac.es_director(usuario) and not ac.es_secretaria(usuario):
+        return Response({"error": "No tienes permisos para exportar estudiantes"}, status=403)
+
     fmt = request.query_params.get("format", "json")
     grado_id = request.query_params.get("grado_id")
     gestion = request.query_params.get("gestion")
@@ -418,12 +424,11 @@ def students_export_view(request):
         try:
             if fmt == "csv":
                 content = svc.export_csv(usuario, gestion=gestion, grado_id=grado_id, incluir_inactivos=incluir_inactivos)
-                resp = Response(content, content_type="text/csv; charset=utf-8")
+                resp = HttpResponse(content, content_type="text/csv; charset=utf-8")
                 resp["Content-Disposition"] = f'attachment; filename="estudiantes_{gestion or "all"}.csv"'
                 return resp
             else:
                 content = svc.export_xlsx(usuario, gestion=gestion, grado_id=grado_id, incluir_inactivos=incluir_inactivos)
-                from django.http import HttpResponse
                 resp = HttpResponse(content, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                 resp["Content-Disposition"] = f'attachment; filename="estudiantes_{gestion or "all"}.xlsx"'
                 return resp
@@ -446,6 +451,9 @@ def docentes_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if not ac.es_director(usuario) and not ac.es_secretaria(usuario) and not ac.es_regente(usuario):
+        return Response({"error": "No tienes permisos para gestionar usuarios"}, status=403)
 
     service = UserService()
 
@@ -546,7 +554,7 @@ def enrollment_search_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
-    termino = request.query_params.get("rude") or request.query_params.get("ci")
+    termino = request.query_params.get("rude") or request.query_params.get("ci") or request.query_params.get("query")
     if not termino:
         return Response({"error": "Debe enviar rude o ci"}, status=400)
 
@@ -815,6 +823,9 @@ def inscripciones_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
+    if ac.es_regente(usuario):
+        return Response({"error": "No tienes permisos para ver inscripciones"}, status=403)
+
     try:
         data = InscripcionesService().listar(
             usuario,
@@ -968,7 +979,7 @@ def course_detail_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
-    docente_asignacion_id = request.query_params.get("docente_asignacion_id")
+    docente_asignacion_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
     if not docente_asignacion_id:
         return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
 
@@ -1031,11 +1042,14 @@ def attendance_calendar_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
-    da_id = request.query_params.get("docente_asignacion_id")
-    year = request.query_params.get("year")
-    month = request.query_params.get("month")
-    if not da_id or not year or not month:
-        return Response({"error": "Debe enviar docente_asignacion_id, year y month"}, status=400)
+    from datetime import datetime
+    da_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
+    year = request.query_params.get("year") or str(datetime.now().year)
+    month = request.query_params.get("month") or str(datetime.now().month)
+    if not da_id:
+        return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
+    if not year or not month:
+        return Response({"error": "Debe enviar year y month"}, status=400)
 
     try:
         result = AttendanceService().calendario_asistencias(usuario, int(da_id), int(year), int(month))
@@ -1080,6 +1094,9 @@ def periodos_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if not ac.es_director(usuario) and not ac.es_secretaria(usuario):
+        return Response({"error": "No tienes permisos para gestionar periodos"}, status=403)
 
     service = PeriodoService()
 
@@ -1162,6 +1179,9 @@ def dimension_config_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if not ac.es_director(usuario) and not ac.es_secretaria(usuario):
+        return Response({"error": "No tienes permisos para gestionar dimensiones"}, status=403)
 
     service = DimensionConfigService()
 
@@ -1267,10 +1287,18 @@ def grades_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
-    da_id = request.query_params.get("docente_asignacion_id")
+    da_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
     periodo_id = request.query_params.get("periodo_id")
-    if not da_id or not periodo_id:
-        return Response({"error": "Debe enviar docente_asignacion_id y periodo_id"}, status=400)
+    if not da_id:
+        return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
+
+    if not periodo_id:
+        ultimo = Periodos.objects.filter(estado='activo').order_by('-fecha_inicio').first()
+        if ultimo:
+            periodo_id = str(ultimo.id)
+
+    if not periodo_id:
+        return Response({"error": "Debe enviar periodo_id o tener un periodo activo"}, status=400)
 
     try:
         tot = GradesService().get_notas_totales(usuario, da_id, periodo_id)
@@ -1328,11 +1356,11 @@ def actividades_view(request):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
-    da_id = request.query_params.get("docente_asignacion_id")
+    da_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
     if not da_id:
         return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
 
-    if not ac.puede_editar_notas(usuario, da_id):
+    if not ac.puede_editar_notas(usuario, da_id) and not ac.puede_ver_todo(usuario):
         return Response({"error": "No tienes permisos para ver estas actividades"}, status=403)
 
     page_param = request.query_params.get("page")
@@ -1408,12 +1436,27 @@ def actividad_detail_view(request, actividad_id):
         return Response({"error": str(e)}, status=400)
 
 
-@api_view(["POST"])
+@api_view(["GET", "POST"])
 @trace_view_function
 def actividades_notas_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if request.method == "GET":
+        actividad_id = request.query_params.get("actividad_id")
+        if not actividad_id:
+            return Response({"error": "Debe enviar actividad_id"}, status=400)
+        try:
+            data = ActivityService().obtener_actividad(usuario, actividad_id)
+            if isinstance(data, dict) and "notas" in data:
+                return Response(data, status=200)
+            notas = data.get("notas", []) if isinstance(data, dict) else []
+            return Response({"actividad_id": int(actividad_id), "notas": notas}, status=200)
+        except PermissionError as e:
+            return Response({"error": str(e)}, status=403)
+        except Actividades.DoesNotExist:
+            return Response({"error": "Actividad no encontrada"}, status=404)
 
     actividad_id = request.data.get("actividad_id")
     notas = request.data.get("notas")
@@ -1584,7 +1627,7 @@ def attendance_view(request):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
-    da_id = request.query_params.get("docente_asignacion_id")
+    da_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
     fecha = request.query_params.get("fecha")
     fecha_desde = request.query_params.get("fecha_desde")
     fecha_hasta = request.query_params.get("fecha_hasta")
@@ -1599,10 +1642,28 @@ def attendance_view(request):
     else:
         page = None
         page_size = None
-    registros = service.listar_asistencias(usuario, da_id, fecha, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta, page=page, page_size=page_size)
+    try:
+        registros = service.listar_asistencias(usuario, da_id, fecha, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta, page=page, page_size=page_size)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=403)
+    except DocenteAsignacion.DoesNotExist:
+        return Response({"error": "Asignacion no encontrada"}, status=404)
     if isinstance(registros, list):
         return Response({"asistencias": registros}, status=200)
     return Response(registros, status=200)
+
+
+@api_view(["GET"])
+@trace_view_function
+def attendance_dashboard_view(request):
+    usuario = _get_usuario(request)
+    if not usuario:
+        return Response({"error": "No autorizado"}, status=401)
+    try:
+        data = AttendanceService().dashboard(usuario)
+        return Response({"asignaciones": data}, status=200)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=403)
 
 
 @api_view(["GET"])
@@ -1611,6 +1672,9 @@ def attendance_admin_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if ac.es_regente(usuario):
+        return Response({"error": "No tienes permisos para administrar asistencias"}, status=403)
 
     fecha = request.query_params.get("fecha")
     fecha_desde = request.query_params.get("fecha_desde")
@@ -1785,18 +1849,21 @@ def schedules_view(request):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
-    grado_id = request.query_params.get("grado_id")
-    curso_id = request.query_params.get("curso_id")
-    page_param = request.query_params.get("page")
-    if page_param is not None:
-        page = int(page_param)
-        page_size_param = request.query_params.get("page_size")
-        page_size = int(page_size_param) if page_size_param is not None else 20
-    else:
-        page = None
-        page_size = None
-    data = service.listar_horarios(usuario, grado_id=grado_id, curso_id=curso_id, page=page, page_size=page_size)
-    return Response(data, status=200)
+    try:
+        grado_id = request.query_params.get("grado_id")
+        curso_id = request.query_params.get("curso_id")
+        page_param = request.query_params.get("page")
+        if page_param is not None:
+            page = int(page_param)
+            page_size_param = request.query_params.get("page_size")
+            page_size = int(page_size_param) if page_size_param is not None else 20
+        else:
+            page = None
+            page_size = None
+        data = service.listar_horarios(usuario, grado_id=grado_id, curso_id=curso_id, page=page, page_size=page_size)
+        return Response(data, status=200)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=403)
 
 
 @api_view(["PUT", "DELETE"])
@@ -1859,10 +1926,15 @@ def cierre_view(request):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
-    da_id = request.query_params.get("docente_asignacion_id")
-    periodo_id = request.query_params.get("periodo_id")
-    data = service.listar_cierres(usuario, docente_asignacion_id=da_id, periodo_id=periodo_id)
-    return Response({"cierres": data}, status=200)
+    if not ac.es_director(usuario) and not ac.es_secretaria(usuario):
+        return Response({"error": "No tienes permisos para ver cierres"}, status=403)
+    try:
+        da_id = request.query_params.get("docente_asignacion_id")
+        periodo_id = request.query_params.get("periodo_id")
+        data = service.listar_cierres(usuario, docente_asignacion_id=da_id, periodo_id=periodo_id)
+        return Response({"cierres": data}, status=200)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=403)
 
 
 # ── Reports ───────────────────────────────────────────────────────────────────
@@ -1875,10 +1947,17 @@ def reports_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
-    da_id = request.query_params.get("docente_asignacion_id")
+    if ac.es_docente(usuario):
+        return Response({"error": "No tienes permisos para ver reportes"}, status=403)
+
+    da_id = request.query_params.get("docente_asignacion_id") or request.query_params.get("asignacion_id")
     periodo_id = request.query_params.get("periodo_id")
     if not da_id:
-        return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
+        primera_da = DocenteAsignacion.objects.filter(activo=True).order_by('id').first()
+        if primera_da:
+            da_id = str(primera_da.id)
+        else:
+            return Response({"error": "Debe enviar docente_asignacion_id"}, status=400)
 
     try:
         detalle = GradesService().get_notas_por_dimension(usuario, da_id, periodo_id)
@@ -1965,6 +2044,9 @@ def reports_history_view(request):
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
 
+    if ac.es_docente(usuario):
+        return Response({"error": "No tienes permisos para ver historial de reportes"}, status=403)
+
     periodo_id = request.query_params.get("periodo_id")
     limit = request.query_params.get("limit", 10)
 
@@ -1983,6 +2065,9 @@ def reports_download_view(request):
     usuario = _get_usuario(request)
     if not usuario:
         return Response({"error": "No autorizado"}, status=401)
+
+    if ac.es_docente(usuario):
+        return Response({"error": "No tienes permisos para descargar reportes"}, status=403)
 
     da_id = request.query_params.get("docente_asignacion_id")
     periodo_id = request.query_params.get("periodo_id")
@@ -2092,26 +2177,20 @@ def report_card_download_view(request):
 
     estudiante_id = request.query_params.get("estudiante_id")
     gestion = request.query_params.get("gestion")
-    fmt = request.query_params.get("fmt", "pdf")
+    fmt = request.query_params.get("fmt", "docx")
 
     if not estudiante_id:
         return Response({"error": "Debe enviar estudiante_id"}, status=400)
 
     try:
-        from django.http import HttpResponse
-
         if fmt == "docx":
             from .services.report_card_docx_service import ReportCardDOCXService
             docx_bytes = ReportCardDOCXService().generar_docx(usuario, estudiante_id, gestion=gestion)
-            response = HttpResponse(docx_bytes, content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-            response['Content-Disposition'] = f'attachment; filename="boletin_{estudiante_id}.docx"'
-            return response
+            resp = HttpResponse(docx_bytes, content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+            resp['Content-Disposition'] = f'attachment; filename="boletin_{estudiante_id}.docx"'
+            return resp
         else:
-            from .services.report_card_pdf_service import ReportCardPDFService
-            pdf_bytes = ReportCardPDFService().generar_pdf(usuario, estudiante_id, gestion=gestion)
-            response = HttpResponse(pdf_bytes, content_type='application/pdf')
-            response['Content-Disposition'] = f'attachment; filename="boletin_{estudiante_id}.pdf"'
-            return response
+            return Response({"error": "Formato no soportado"}, status=400)
     except PermissionError as e:
         return Response({"error": str(e)}, status=403)
     except Estudiantes.DoesNotExist:
