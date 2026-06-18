@@ -264,7 +264,7 @@ class EnrollmentService:
         }
 
     def get_enrollment_catalogs(self, usuario):
-        if not self.ac.puede_gestionar_inscripciones(usuario):
+        if not self.ac.puede_gestionar_inscripciones(usuario) and not self.ac.puede_ver_todo(usuario):
             raise PermissionError('Solo la secretaria puede acceder a catalogos de inscripcion')
 
         return {

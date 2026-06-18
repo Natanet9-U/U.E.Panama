@@ -1,6 +1,6 @@
 from django.utils import timezone
 
-from ..models import Licencias
+from ..models import Licencias, Inscripciones, DocenteAsignacion, Docentes
 from ..tracing import trace_service_class
 from .access_service import AccessControlService
 from .audit_service import AuditService
@@ -25,6 +25,20 @@ class LicenseService:
         if not self.ac.puede_ver_todo(usuario):
             if self.ac.es_regente(usuario):
                 qs = qs.filter(regente=usuario)
+            elif self.ac.es_docente(usuario):
+                docente = Docentes.objects.filter(usuario=usuario).first()
+                if not docente:
+                    return {'items': [], 'total': 0, 'page': page, 'page_size': page_size, 'total_pages': 0}
+                cursos_qs = DocenteAsignacion.objects.filter(
+                    docente=docente, activo=True
+                ).values('curso_id', 'gestion').distinct()
+                estudiante_ids = Inscripciones.objects.filter(
+                    estado='activo'
+                ).filter(
+                    curso_id__in=cursos_qs.values('curso_id'),
+                    gestion__in=cursos_qs.values('gestion'),
+                ).values_list('estudiante_id', flat=True).distinct()
+                qs = qs.filter(estudiante_id__in=estudiante_ids)
             else:
                 raise PermissionError('No tienes permisos para ver licencias')
 
