@@ -273,6 +273,9 @@ class Inscripciones(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['estudiante', 'gestion'], condition=models.Q(activo=True), name='un_inscripcion_activa'),
         ]
+        indexes = [
+            models.Index(fields=['estudiante', 'gestion'], name='idx_insc_est_gestion'),
+        ]
 
     def __str__(self):
         return f'{self.estudiante} - {self.curso} {self.gestion}'
@@ -329,6 +332,9 @@ class ActividadNotas(models.Model):
         managed = True
         db_table = 'actividad_notas'
         unique_together = (('actividad', 'estudiante'),)
+        indexes = [
+            models.Index(fields=['estudiante'], name='idx_notas_estudiante'),
+        ]
 
 
 class NotaObservaciones(models.Model):
