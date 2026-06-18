@@ -193,8 +193,7 @@ class DashboardService:
                 row = cursor.fetchone()
                 con_notas = row[0] if row else 0
 
-            # Per-assignment detail: activity count, students with grades, closure status
-            from ..models import PeriodoCierreDocente
+            from ..models import PeriodoCierreDocente, Actividades
             cerrados = set()
             if periodo:
                 cerrados = set(
@@ -204,7 +203,6 @@ class DashboardService:
                     ).values_list('docente_asignacion_id', flat=True)
                 )
 
-            # students per assignment
             insc_por_curso = {}
             for da in asignaciones:
                 insc_por_curso[da.id] = list(
@@ -213,27 +211,29 @@ class DashboardService:
                     ).values_list('estudiante_id', flat=True)
                 )
 
-            # students with notas per assignment (current period)
             est_con_notas_por_da = {}
             if periodo:
-                for da_id in da_ids:
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            """SELECT COUNT(DISTINCT v.estudiante_id)
-                               FROM v_notas_totales v
-                               WHERE v.docente_asignacion_id = %s AND v.periodo_id = %s""",
-                            [da_id, periodo.id],
-                        )
-                        row = cursor.fetchone()
-                        est_con_notas_por_da[da_id] = row[0] if row else 0
+                with connection.cursor() as cursor:
+                    placeholders2 = ','.join(['%s'] * len(da_ids))
+                    cursor.execute(
+                        """SELECT v.docente_asignacion_id, COUNT(DISTINCT v.estudiante_id)
+                           FROM v_notas_totales v
+                           WHERE v.docente_asignacion_id IN (%s) AND v.periodo_id = %s
+                           GROUP BY v.docente_asignacion_id""" % (placeholders2, '%s'),
+                        da_ids + [periodo.id],
+                    )
+                    for row in cursor.fetchall():
+                        est_con_notas_por_da[row[0]] = row[1]
 
-            # activity count per assignment
-            from ..models import Actividades
-            act_count_map = {}
-            for da_id in da_ids:
-                act_count_map[da_id] = Actividades.objects.filter(
-                    docente_asignacion_id=da_id, activo=True
-                ).count()
+            with connection.cursor() as cursor:
+                placeholders3 = ','.join(['%s'] * len(da_ids))
+                cursor.execute(
+                    "SELECT docente_asignacion_id, COUNT(*) FROM actividades "
+                    "WHERE docente_asignacion_id IN (%s) AND activo = TRUE "
+                    "GROUP BY docente_asignacion_id" % placeholders3,
+                    da_ids,
+                )
+                act_count_map = dict(cursor.fetchall())
 
             asignaciones_data = []
             for da in asignaciones:

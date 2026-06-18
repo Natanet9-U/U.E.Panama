@@ -150,7 +150,6 @@ class StudentsService:
         return self._to_dict(estudiante)
 
     def historial_academico(self, usuario, estudiante_id):
-        # Verificar si el usuario está autorizado a ver este estudiante
         estudiantes_ids = self.ac.get_estudiantes_autorizados(usuario)
         if estudiantes_ids is not None and estudiante_id not in estudiantes_ids:
             raise PermissionError('No autorizado para ver el historial de este estudiante')
@@ -158,9 +157,9 @@ class StudentsService:
         estudiante = Estudiantes.objects.get(id=estudiante_id)
         resultado = self._to_dict(estudiante)
 
-        inscripciones_qs = Inscripciones.objects.filter(
+        inscripciones_qs = list(Inscripciones.objects.filter(
             estudiante_id=estudiante_id
-        ).select_related('curso__grado', 'curso__paralelo').order_by('-gestion')
+        ).select_related('curso__grado', 'curso__paralelo').order_by('-gestion'))
 
         resultado['inscripciones'] = [
             {
@@ -178,13 +177,16 @@ class StudentsService:
         notas_qs = ActividadNotas.objects.filter(
             estudiante_id=estudiante_id
         ).select_related(
-            'actividad__periodo', 'actividad__dimension',
+            'actividad__periodo',
+            'actividad__dimension',
             'actividad__docente_asignacion__curso__grado',
+            'actividad__docente_asignacion__curso__paralelo',
             'actividad__docente_asignacion__area',
-        ).order_by('-actividad__periodo__gestion', 'actividad__periodo__nombre', 'actividad__fecha_actividad')
+        ).order_by('-actividad__periodo__gestion', 'actividad__periodo__nombre', 'actividad__fecha_actividad')[:500]
 
         actividades = []
         for an in notas_qs:
+            da = an.actividad.docente_asignacion
             actividades.append({
                 'actividad_id': an.actividad_id,
                 'actividad_nombre': an.actividad.nombre,
@@ -194,15 +196,15 @@ class StudentsService:
                 'fecha': str(an.actividad.fecha_actividad),
                 'periodo': an.actividad.periodo.nombre,
                 'gestion': an.actividad.periodo.gestion,
-                'docente_asignacion_id': an.actividad.docente_asignacion_id,
-                'curso': str(an.actividad.docente_asignacion.curso),
-                'area': an.actividad.docente_asignacion.area.nombre,
+                'docente_asignacion_id': da.id if da else None,
+                'curso': str(da.curso) if da else None,
+                'area': da.area.nombre if da and da.area_id else None,
             })
         resultado['actividades'] = actividades
 
-        obs_qs = NotaObservaciones.objects.filter(
+        obs_qs = list(NotaObservaciones.objects.filter(
             estudiante_id=estudiante_id
-        ).select_related('periodo', 'docente_asignacion__curso', 'docente_asignacion__area')
+        )        .select_related('periodo', 'docente_asignacion__curso__grado', 'docente_asignacion__curso__paralelo', 'docente_asignacion__area').order_by('-periodo__gestion', 'periodo__nombre')[:200])
         resultado['observaciones'] = [
             {
                 'id': o.id,
@@ -213,12 +215,12 @@ class StudentsService:
                 'indicador': o.indicador,
                 'observacion': o.observacion,
             }
-            for o in obs_qs.order_by('-periodo__gestion', 'periodo__nombre')
+            for o in obs_qs
         ]
 
-        asistencias_qs = Asistencias.objects.filter(
+        asistencias_qs = list(Asistencias.objects.filter(
             estudiante_id=estudiante_id
-        ).select_related('docente_asignacion__curso').order_by('-fecha')
+        ).select_related('docente_asignacion__curso__grado', 'docente_asignacion__curso__paralelo').order_by('-fecha')[:1000])
 
         resultado['asistencias'] = [
             {
