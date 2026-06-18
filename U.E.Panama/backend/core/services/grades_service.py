@@ -188,7 +188,7 @@ class GradesService:
         return result
 
     def get_notas_totales(self, usuario, docente_asignacion_id, periodo_id):
-        if not self.ac.puede_editar_notas(usuario, docente_asignacion_id):
+        if not self.ac.puede_editar_notas(usuario, docente_asignacion_id) and not self.ac.puede_ver_todo(usuario):
             raise PermissionError('No tienes permisos para ver estas notas')
 
         with connection.cursor() as cursor:
@@ -210,7 +210,7 @@ class GradesService:
         ]
 
     def get_notas_por_dimension(self, usuario, docente_asignacion_id, periodo_id):
-        if not self.ac.puede_editar_notas(usuario, docente_asignacion_id):
+        if not self.ac.puede_editar_notas(usuario, docente_asignacion_id) and not self.ac.puede_ver_todo(usuario):
             raise PermissionError('No tienes permisos para ver estas notas')
 
         with connection.cursor() as cursor:

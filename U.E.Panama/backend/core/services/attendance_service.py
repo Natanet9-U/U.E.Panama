@@ -286,6 +286,48 @@ class AttendanceService:
         self.audit.record(usuario, accion='DELETE', tabla='asistencias', registro_id=asistencia.id)
         return {'mensaje': 'Asistencia eliminada'}
 
+    def dashboard(self, usuario):
+        """Return attendance summary per assignment for the user's role."""
+        from django.db.models import Count, Q
+
+        if self.ac.es_docente(usuario):
+            asignaciones = self.ac.get_asignaciones_docente(usuario)
+            if not asignaciones:
+                return []
+        elif self.ac.puede_ver_todo(usuario):
+            asignaciones = DocenteAsignacion.objects.filter(activo=True).select_related(
+                'curso__grado__nivel', 'area', 'docente__usuario'
+            )
+        else:
+            raise PermissionError('No tienes permisos')
+
+        result = []
+        for da in asignaciones:
+            total_est = Inscripciones.objects.filter(
+                curso=da.curso, gestion=da.gestion, estado='activo'
+            ).count()
+            if total_est == 0:
+                continue
+            counts = Asistencias.objects.filter(
+                docente_asignacion_id=da.id, tipo='por_asignacion', activo=True,
+            ).values('estado').annotate(c=Count('id'))
+            resumen = {}
+            for row in counts:
+                resumen[row['estado']] = row['c']
+            total_registros = sum(resumen.values())
+            result.append({
+                'docente_asignacion_id': da.id,
+                'curso': str(da.curso),
+                'area': da.area.nombre,
+                'docente': str(da.docente.usuario) if da.docente else None,
+                'total_estudiantes': total_est,
+                'total_registros_asistencia': total_registros,
+                'presentes': resumen.get('presente', 0),
+                'ausentes': resumen.get('ausente', 0),
+                'con_licencia': resumen.get('con_licencia', 0),
+            })
+        return result
+
     def calendario_asistencias(self, usuario, docente_asignacion_id, year, month):
         if not self.ac.puede_ver_todo(usuario):
             raise PermissionError('No tienes permisos')
